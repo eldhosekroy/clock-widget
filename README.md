@@ -1,0 +1,60 @@
+# Clock Widget
+
+A minimal clock for the Windows desktop. It looks like a piece of glass lying on your wallpaper, and takes its colours from it. When the wallpaper changes, so does the clock.
+
+![The clock on three wallpapers](Preview.png)
+
+## Use it
+
+Double-click `ClockWidget.exe`. The clock appears at the top right of the desktop, behind your apps. Press **Windows + D** to see it.
+
+- **Move it:** drag it anywhere.
+- **Options:** right-click it for size, 24-hour time, date, lock position, start with Windows, and exit.
+
+If you turn on **Start with Windows**, keep the `.exe` where it is. After moving it, turn the option off and on again.
+
+## What it uses
+
+Measured on a 14-thread laptop at 1920 x 1200, with the wallpaper changing every minute:
+
+| | |
+|---|---|
+| Memory in Task Manager | about 0.5 MB (4.4 MB reserved in total) |
+| Processor | about 0.04% of the PC |
+| File size | 346 KB, nothing to install |
+
+It sleeps between minutes. The glass is only worked out again when the wallpaper, the size or the position changes.
+
+## Good to know
+
+- Animated wallpapers from other apps are not followed; the clock uses the normal Windows wallpaper behind them.
+- The soft shadow around the glass also catches clicks.
+- It never goes online. Settings are kept in the registry under `HKEY_CURRENT_USER\Software\ClockWidget`.
+
+**Remove it:** right-click, turn off **Start with Windows**, choose **Exit**, then delete the file.
+
+## Build it
+
+Needs [Rust](https://rustup.rs). From this folder:
+
+```powershell
+cargo build --release
+```
+
+The app is then at `target\release\ClockWidget.exe`. Run the tests with `cargo test --release`.
+
+To see the clock on any picture without starting it:
+
+```powershell
+cargo run --release --example preview -- C:\path\to\picture.jpg out.png
+```
+
+## Change the look
+
+| File | What it holds |
+|---|---|
+| `src/glass.rs` | The theme: shape, blur, light and shadow. Replace this for a different style. |
+| `src/color.rs` | How colours are picked from the wallpaper and kept readable |
+| `src/clock.rs` | Fonts, text sizes and the change of digits |
+| `src/wallpaper.rs` | Finding and reading the wallpaper |
+| `src/main.rs` | The window, dragging and the menu |
