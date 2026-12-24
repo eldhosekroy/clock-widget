@@ -15,13 +15,13 @@ If you turn on **Start with Windows**, keep the `.exe` where it is. After moving
 
 ## What it uses
 
-Measured on a 14-thread laptop at 1920 x 1200, with the wallpaper changing every minute:
+Measured over almost three minutes on a 14-thread laptop at 1920 x 1200, starting the app included, with a slideshow changing the wallpaper every minute:
 
 | | |
 |---|---|
-| Memory in Task Manager | about 0.5 MB (4.4 MB reserved in total) |
-| Processor | about 0.04% of the PC |
-| File size | 346 KB, nothing to install |
+| Memory in Task Manager | about 0.3 MB (3.3 MB reserved; up to 11 MB for a moment while it reads a new wallpaper) |
+| Processor | about 0.03% of the PC |
+| File size | 390 KB, nothing to install |
 
 It sleeps between minutes. The glass is only worked out again when the wallpaper, the size or the position changes.
 
