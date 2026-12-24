@@ -1,8 +1,14 @@
 //! Text drawn from the font's own curves, so it is smooth at any size.
 
 use crate::wide;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Graphics::Gdi::*;
+
+/// The clock's own font: Inter, close in style to the one on a Mac. This copy
+/// holds only the characters of the time and of dates in Latin script.
+const INTER: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
+const INTER_NAME: (&str, i32) = ("Inter SemiBold", 600);
 
 /// Outlines are read at this size, then scaled.
 const EM: i32 = 1024;
@@ -29,9 +35,22 @@ pub struct Font {
     dc: HDC,
     font: HFONT,
     old: HGDIOBJ,
+    /// The built-in font, registered for this app only while it is in use.
+    private: HANDLE,
 }
 
 impl Font {
+    /// The built-in font.
+    pub fn inter() -> Font {
+        unsafe {
+            let mut count = 0u32;
+            let private = AddFontMemResourceEx(INTER.as_ptr() as _, INTER.len() as u32, null(), &mut count);
+            let mut font = Font::open(&[INTER_NAME, ("Segoe UI Semibold", 600)]);
+            font.private = private;
+            font
+        }
+    }
+
     /// Opens the first font in the list that is installed. The last one is
     /// used no matter what (Windows then picks the closest match).
     pub fn open(names: &[(&str, i32)]) -> Font {
@@ -53,7 +72,7 @@ impl Font {
                 }
             }
             let (font, old) = opened.expect("at least one font name");
-            Font { dc, font, old }
+            Font { dc, font, old, private: null_mut() }
         }
     }
 
@@ -90,6 +109,9 @@ impl Drop for Font {
             SelectObject(self.dc, self.old);
             DeleteObject(self.font as _);
             DeleteDC(self.dc);
+            if !self.private.is_null() {
+                RemoveFontMemResourceEx(self.private);
+            }
         }
     }
 }
@@ -242,6 +264,19 @@ mod tests {
         let mut m = Mask::new(20, 20);
         m.add(&square, 3.25, 4.5, 10.0);
         assert!((total(&m) - 100.0).abs() < 0.01, "{}", total(&m));
+    }
+
+    #[test]
+    fn built_in_font_is_really_used() {
+        let inter = Font::inter();
+        let mut name = [0u16; 64];
+        let len = unsafe { GetTextFaceW(inter.dc, 64, name.as_mut_ptr()) } as usize;
+        assert_eq!(name[..len], wide(INTER_NAME.0)[..]);
+        let zero = inter.glyph('0' as u16);
+        assert!(zero.advance > 0.5 && zero.extent().0 < -0.7, "{}", zero.advance);
+        assert!(inter.has_all("Thursday, 24 December 0123456789:"));
+        assert!(inter.has_all("Mittwoch, 3. März samedi août sábado año środa"));
+        assert!(!inter.has_all("Четверг"));
     }
 
     #[test]

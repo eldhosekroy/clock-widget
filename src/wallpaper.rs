@@ -7,6 +7,7 @@ use crate::color::{Accent, Rgb};
 use crate::wide;
 use std::ffi::c_void;
 use std::hash::{Hash, Hasher};
+use std::mem::size_of_val;
 use std::ptr::{null, null_mut};
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{GENERIC_READ, RECT};
@@ -14,6 +15,7 @@ use windows_sys::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
     COINIT_MULTITHREADED,
 };
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 pub struct Area {
@@ -85,7 +87,11 @@ impl Scene {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             (&current.path, current.fit, current.color.map(f32::to_bits), monitor, desktop, blur.to_bits())
                 .hash(&mut hash);
-            if let Ok(meta) = std::fs::metadata(&current.path) {
+            if current.is_copy {
+                // Windows rewrites its copy several times per change, so its
+                // date says little. The content does.
+                std::fs::read(&current.path).ok().hash(&mut hash);
+            } else if let Ok(meta) = std::fs::metadata(&current.path) {
                 (meta.len(), meta.modified().ok()).hash(&mut hash);
             }
             let signature = hash.finish();
@@ -174,7 +180,9 @@ impl Scene {
     }
 
     fn finish(&mut self, blur: f32) {
-        self.accent = Accent::from_pixels(self.px.iter().step_by(7).map(|p| to_rgb(*p)));
+        // About ten thousand evenly spread pixels are plenty to find the hue.
+        let step = (self.px.len() / 10_000).max(1) | 1;
+        self.accent = Accent::from_pixels(self.px.iter().step_by(step).map(|p| to_rgb(*p)));
         // Three box blurs in a row look the same as one Gaussian blur.
         let sigma = blur / SHRINK as f32;
         let radius = (((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0).round() as usize;
@@ -282,13 +290,14 @@ const FORMAT_32BPP_BGR: GUID = GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768
 
 struct Current {
     path: String,
+    is_copy: bool,
     fit: Fit,
     color: Rgb,
 }
 
 impl Current {
     unsafe fn read(monitor: Area) -> Current {
-        let mut now = Current { path: String::new(), fit: Fit::Fill, color: [0.0; 3] };
+        let mut now = Current { path: String::new(), is_copy: false, fit: Fit::Fill, color: [0.0; 3] };
         let Some(desktop) = Com::create(&DESKTOP_WALLPAPER, &IDESKTOP_WALLPAPER) else {
             now.path = transcoded();
             return now;
@@ -331,12 +340,44 @@ impl Current {
                 now.path = take_string(path);
             }
         }
-        // The original may be gone (deleted, unplugged); Windows keeps a copy.
+        // Windows keeps a JPEG copy, much quicker to read than a large original.
+        // Centred and tiled pictures need their true size, so they are left alone.
+        if !matches!(now.fit, Fit::Center | Fit::Tile) {
+            if let Some(copy) = windows_copy(&now.path) {
+                (now.path, now.is_copy) = (copy, true);
+            }
+        }
+        // The original may be gone (deleted, unplugged).
         if !now.path.is_empty() && !std::path::Path::new(&now.path).is_file() {
             now.path = transcoded();
         }
         now
     }
+}
+
+/// Finds Windows' copy of the picture at `path`. The registry records which
+/// picture each copy was made from; anything unexpected there means `None`.
+fn windows_copy(path: &str) -> Option<String> {
+    let copies = [("TranscodedImageCache".to_string(), "TranscodedWallpaper".to_string())]
+        .into_iter()
+        .chain((0..8).map(|i| (format!("TranscodedImageCache_{i:03}"), format!("Transcoded_{i:03}"))));
+    for (record, file) in copies {
+        let mut data = [0u16; 1024];
+        let mut size = size_of_val(&data) as u32;
+        let found = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER, wide(r"Control Panel\Desktop").as_ptr(), wide(&record).as_ptr(),
+                RRF_RT_REG_BINARY, null_mut(), data.as_mut_ptr() as _, &mut size,
+            ) == 0
+        };
+        // 24 bytes of sizes and dates, then the path.
+        let source = data[12..].split(|c| *c == 0).next().unwrap_or(&[]);
+        let copy = themes_folder().join(file);
+        if found && !path.is_empty() && String::from_utf16_lossy(source) == path && copy.is_file() {
+            return Some(copy.to_string_lossy().into_owned());
+        }
+    }
+    None
 }
 
 /// Windows' own copy of the current wallpaper.

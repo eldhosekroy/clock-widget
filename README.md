@@ -1,6 +1,6 @@
 # Clock Widget
 
-A minimal clock for the Windows desktop. It looks like a piece of glass lying on your wallpaper, and takes its colours from it. When the wallpaper changes, so does the clock.
+A minimal clock for the Windows desktop. It looks like a piece of glass lying on your wallpaper, and takes its colours from it. When the wallpaper changes, so does the clock. The date sits above large, bold digits, like the lock screen of a Mac.
 
 ![The clock on three wallpapers](Preview.png)
 
@@ -55,6 +55,11 @@ cargo run --release --example preview -- C:\path\to\picture.jpg out.png
 |---|---|
 | `src/glass.rs` | The theme: shape, blur, light and shadow. Replace this for a different style. |
 | `src/color.rs` | How colours are picked from the wallpaper and kept readable |
-| `src/clock.rs` | Fonts, text sizes and the change of digits |
+| `src/clock.rs` | Text sizes, spacing and the change of digits |
+| `src/text.rs` | The font, and drawing its letters |
 | `src/wallpaper.rs` | Finding and reading the wallpaper |
 | `src/main.rs` | The window, dragging and the menu |
+
+## Font
+
+The text is set in [Inter](https://rsms.me/inter/) SemiBold by The Inter Project Authors, under the SIL Open Font License ([fonts/OFL.txt](fonts/OFL.txt)). It is built into the app, so nothing is installed in Windows. The copy here holds only the characters the clock needs. Dates in other scripts, such as Cyrillic, use Segoe UI.

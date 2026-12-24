@@ -8,20 +8,15 @@ use std::ptr::null;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::Globalization::{GetDateFormatEx, GetLocaleInfoEx, LOCALE_ITIME};
 
-const TIME_SIZE: f32 = 78.0;
-const DATE_SIZE: f32 = 14.5;
-const GAP: f32 = 17.0; // between the digits and the date
+// Like a Mac's lock screen: the date on top, large tight digits below.
+const TIME_SIZE: f32 = 75.0;
+const TIME_SPACING: f32 = -0.02; // extra space between characters, in ems
+const DATE_SIZE: f32 = 15.0;
+const DATE_SPACING: f32 = -0.005;
+const GAP: f32 = 15.5; // between the date and the digits
 
-const TIME_FONTS: [(&str, i32); 3] = [
-    ("Segoe UI Variable Display Semil", 350),
-    ("Segoe UI Semilight", 350),
-    ("Segoe UI", 300),
-];
-const DATE_FONTS: [(&str, i32); 3] = [
-    ("Segoe UI Variable Text Semibold", 600),
-    ("Segoe UI Semibold", 600),
-    ("Segoe UI", 600),
-];
+/// For dates in scripts the built-in font doesn't have, such as Cyrillic.
+const OTHER_SCRIPTS: [(&str, i32); 2] = [("Segoe UI Variable Text Semibold", 600), ("Segoe UI Semibold", 600)];
 
 /// The user's Windows setting: 24-hour clock or not.
 pub fn system_uses_24h() -> bool {
@@ -69,28 +64,31 @@ impl Face {
     pub fn new(layout: &Layout, now: &SYSTEMTIME, h24: bool, show_date: bool) -> Face {
         let s = layout.scale;
         let time = time_text(now.wHour, now.wMinute, h24);
-        let digit_font = Font::open(&TIME_FONTS);
-        let (top, _) = digit_font.glyph(b'0' as u16).extent();
+        let inter = Font::inter();
+        // Flat-topped "1" rather than "0", whose curve reaches a little higher.
+        let (top, _) = inter.glyph(b'1' as u16).extent();
         let digit_height = -top * TIME_SIZE * s;
 
         let (mut date, mut letters, mut date_size, mut cap) = (String::new(), Vec::new(), 0.0, 0.0);
         if show_date {
-            let font = Font::open(&DATE_FONTS);
             date = date_text(now, None);
-            if !font.has_all(&date) {
-                date = date_text(now, Some("en-GB")); // script the font can't draw
+            let other = (!inter.has_all(&date)).then(|| Font::open(&OTHER_SCRIPTS));
+            if other.as_ref().is_some_and(|font| !font.has_all(&date)) {
+                date = date_text(now, Some("en-GB")); // a script neither can draw
             }
+            let font = other.as_ref().unwrap_or(&inter);
             cap = -font.glyph(b'H' as u16).extent().0;
-            letters = line(&font, &date);
+            letters = line(font, &date, DATE_SPACING);
             // Long day and month names shrink to fit.
             let room = layout.panel.0 * 0.86 / width(&letters).max(0.1);
             date_size = (DATE_SIZE * s).min(room);
         }
         let gap = if show_date { GAP * s } else { 0.0 };
         let block = digit_height + gap + cap * date_size;
-        let base = (layout.h as f32 - block) / 2.0 + digit_height;
+        let date_base = (layout.h as f32 - block) / 2.0 + cap * date_size;
+        let base = date_base + gap + digit_height;
 
-        let mut digits = line(&digit_font, &time);
+        let mut digits = line(&inter, &time, TIME_SPACING);
         for p in &mut digits {
             if p.ch == b':' as u16 {
                 // The colon sits low by default; centre it on the digits.
@@ -101,35 +99,36 @@ impl Face {
         let mut face = Face { time, date, digits, letters, time_size: TIME_SIZE * s, date_size };
         let middle = layout.w as f32 / 2.0;
         settle(&mut face.digits, face.time_size, middle, base);
-        settle(&mut face.letters, date_size, middle, base + gap + cap * date_size);
+        settle(&mut face.letters, date_size, middle, date_base);
         face
     }
 
     /// Draws onto a copy of the glass. `from` is the previous face and how far
     /// the change to this one has come (0..1): old digits drift up and fade
-    /// while new ones rise into place.
+    /// while new ones rise into place, and the rest slide over to make room.
     pub fn draw(&self, px: &mut [u32], glass: &Glass, from: Option<(&Face, f32)>) {
         px.copy_from_slice(&glass.px);
         let w = glass.layout.w;
         let colors = glass.palette;
-        let ink = |p: &Placed| if p.ch == b':' as u16 { colors.colon } else { colors.time };
         let size = self.time_size;
         let (old, t) = from.map_or((None, 1.0), |(f, t)| (Some(f), 1.0 - (1.0 - t).powi(3)));
         let drift = size * 0.16;
         for (i, p) in self.digits.iter().enumerate() {
-            let same = old.map_or(true, |o| {
-                o.digits.len() == self.digits.len() && o.digits[i].ch == p.ch
-            });
-            let (dy, a) = if same { (0.0, 1.0) } else { ((1.0 - t) * drift, t) };
-            stamp(px, w, p, dy, size, ink(p), a);
+            let stays = |o: &&Face| o.digits.len() == self.digits.len() && o.digits[i].ch == p.ch;
+            let (dx, dy, a) = match (old, old.filter(stays)) {
+                (None, _) => (0.0, 0.0, 1.0),
+                (_, Some(o)) => ((1.0 - t) * (o.digits[i].x - p.x), 0.0, 1.0),
+                _ => (0.0, (1.0 - t) * drift, t),
+            };
+            stamp(px, w, p, (dx, dy), size, colors.time, a);
         }
         for p in &self.letters {
-            stamp(px, w, p, 0.0, self.date_size, colors.date, 1.0);
+            stamp(px, w, p, (0.0, 0.0), self.date_size, colors.date, 1.0);
         }
         if let Some(o) = old {
             for (i, p) in o.digits.iter().enumerate() {
                 if o.digits.len() != self.digits.len() || self.digits[i].ch != p.ch {
-                    stamp(px, w, p, -t * drift, size, ink(p), 1.0 - t);
+                    stamp(px, w, p, (0.0, -t * drift), size, colors.time, 1.0 - t);
                 }
             }
         }
@@ -137,13 +136,13 @@ impl Face {
 }
 
 /// Places characters one after another, in ems.
-fn line(font: &Font, text: &str) -> Vec<Placed> {
+fn line(font: &Font, text: &str, spacing: f32) -> Vec<Placed> {
     let mut x = 0.0;
     text.encode_utf16()
         .map(|ch| {
             let glyph = font.glyph(ch);
             let placed = Placed { ch, x, y: 0.0, glyph };
-            x += placed.glyph.advance;
+            x += placed.glyph.advance + spacing;
             placed
         })
         .collect()
@@ -162,17 +161,18 @@ fn settle(line: &mut [Placed], size: f32, middle: f32, baseline: f32) {
     }
 }
 
-fn stamp(px: &mut [u32], w: usize, p: &Placed, dy: f32, size: f32, color: Rgb, opacity: f32) {
+fn stamp(px: &mut [u32], w: usize, p: &Placed, shift: (f32, f32), size: f32, color: Rgb, opacity: f32) {
     let (top, bottom) = p.glyph.extent();
     if top > bottom || opacity <= 0.0 {
         return; // a space, or fully faded
     }
     // Only the block around the character is rasterised.
     let pad = 2.0 + size * 0.1;
-    let (x0, y0) = ((p.x - pad).floor(), (p.y + dy + top * size - 2.0).floor());
+    let (px_x, px_y) = (p.x + shift.0, p.y + shift.1);
+    let (x0, y0) = ((px_x - pad).floor(), (px_y + top * size - 2.0).floor());
     let mw = (p.glyph.advance * size + 2.0 * pad).ceil() as usize + 1;
     let mut mask = Mask::new(mw, ((bottom - top) * size + 4.0).ceil() as usize + 1);
-    mask.add(&p.glyph, p.x - x0, p.y + dy - y0, size);
+    mask.add(&p.glyph, px_x - x0, px_y - y0, size);
     let h = px.len() / w;
     let ink = color.map(|c| c * 255.0);
     mask.coverage(|x, y, c| {
@@ -212,11 +212,36 @@ mod tests {
             let face = Face::new(&layout, &t, true, true);
             let (left, right) = (layout.margin as f32, layout.margin as f32 + layout.panel.0);
             for (line, size) in [(&face.digits, face.time_size), (&face.letters, face.date_size)] {
+                assert!(line[0].glyph.advance > 0.3, "no text");
                 assert!(line[0].x > left + 8.0 * scale);
                 let last = line.last().unwrap();
                 assert!(last.x + last.glyph.advance * size < right - 8.0 * scale);
             }
         }
         assert_eq!(date_text(&t, Some("en-GB")), "Wednesday, 30 September");
+    }
+
+    #[test]
+    fn a_finished_change_looks_like_the_new_time() {
+        use crate::glass::{Lens, BLUR};
+        use crate::wallpaper::{Area, Scene};
+        let at = |m| SYSTEMTIME { wYear: 2026, wMonth: 12, wDay: 24, wDayOfWeek: 4, wHour: 10, wMinute: m, wSecond: 0, wMilliseconds: 0 };
+        let layout = Layout::new(1.0);
+        let scene = Scene::from_fn(Area { x: 0, y: 0, w: 800, h: 600 }, BLUR, |x, y| [x, y, 0.5]);
+        let glass = Glass::new(&Lens::new(layout), &scene, (100, 100));
+        let [old, new] = [41, 42].map(|m| Face::new(&layout, &at(m), true, true));
+        let paint = |face: &Face, from| {
+            let mut px = vec![0u32; layout.w * layout.h];
+            face.draw(&mut px, &glass, from);
+            px
+        };
+        let near = |a: &[u32], b: &[u32]| {
+            a.iter().zip(b).all(|(a, b)| [0, 8, 16, 24].iter().all(|s| (a >> s & 255).abs_diff(b >> s & 255) <= 2))
+        };
+        let inked = paint(&new, None).iter().zip(&glass.px).filter(|(a, b)| a != b).count();
+        assert!(inked > 2000, "only {inked} pixels of text");
+        assert!(!near(&paint(&new, None), &paint(&old, None)));
+        assert!(near(&paint(&new, Some((&old, 0.0))), &paint(&old, None)), "starts as the old time");
+        assert!(near(&paint(&new, Some((&old, 1.0))), &paint(&new, None)), "ends as the new time");
     }
 }

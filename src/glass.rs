@@ -94,9 +94,13 @@ impl Lens {
                     let fade = (1.0 + drop.min(0.0) / (24.0 * s)).max(0.0);
                     p.shadow = 0.20 * fade * fade * fade;
                 }
-                if p.cover > 0.0 {
-                    let t = (d / (RIM * s)).clamp(0.03, 1.0);
-                    let height = (1.0 - (1.0 - t).powi(4)).powf(0.25);
+                let sheen = 0.055 * (0.5 - cy / layout.panel.1).clamp(0.0, 1.0);
+                if d >= RIM * s {
+                    // The flat middle: nothing bends and the edge light is gone.
+                    (p.body, p.light) = (1.0, sheen);
+                } else if p.cover > 0.0 {
+                    let t = (d / (RIM * s)).max(0.03);
+                    let height = (1.0 - (1.0 - t).powi(4)).sqrt().sqrt();
                     let slope = ((1.0 - t) / height).powi(3) * THICKNESS / RIM;
                     let angle = slope.atan();
                     let bent = angle - (angle.sin() / REFRACTION).asin();
@@ -108,8 +112,8 @@ impl Lens {
                     let facing = n.0 * -0.55 + n.1 * -0.835;
                     let lit = facing.max(0.0).powi(2) * 0.85 + (-facing).max(0.0).powi(3) * 0.55 + 0.10;
                     let line = (-(d - 0.6 * s).max(0.0) / (0.75 * s)).exp();
-                    let glow = (-d.max(0.0) / (6.0 * s)).exp() * 0.16;
-                    let sheen = 0.055 * (0.5 - cy / layout.panel.1).clamp(0.0, 1.0);
+                    // Reaches exactly zero where the rim ends.
+                    let glow = (1.0 - d.max(0.0) / (RIM * s)).powi(4) * 0.16;
                     p.light = (lit * (line * 0.85 + glow) + sheen).min(1.0);
                 }
                 px.push(p);

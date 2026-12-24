@@ -100,7 +100,6 @@ impl Accent {
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub time: Rgb,
-    pub colon: Rgb,
     pub date: Rgb,
     /// Colour laid over the glass, and how much of it.
     pub tint: Rgb,
@@ -116,7 +115,6 @@ impl Palette {
         let (h, s) = (accent.hue, accent.strength);
         let mut light = Palette {
             time: oklch(0.985, 0.012 * s, h),
-            colon: oklch(0.90, 0.085 * s, h),
             date: oklch(0.95, 0.035 * s, h),
             tint: oklch(0.24, 0.045 * s, h),
             tint_amount: 0.0,
@@ -124,7 +122,6 @@ impl Palette {
         };
         let mut dark = Palette {
             time: oklch(0.20, 0.035 * s, h),
-            colon: oklch(0.38, 0.11 * s, h),
             date: oklch(0.29, 0.05 * s, h),
             tint: oklch(0.985, 0.012 * s, h),
             tint_amount: 0.0,
