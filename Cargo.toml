@@ -1,6 +1,6 @@
 [package]
 name = "clock_widget"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A minimal desktop clock widget for Windows that takes its colours from your wallpaper"
 
@@ -31,7 +31,7 @@ features = [
 ]
 
 [profile.release]
-opt-level = 3
+opt-level = "s" # small download; drawing takes a few milliseconds longer per wallpaper
 lto = true
 codegen-units = 1
 panic = "abort"
