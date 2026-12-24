@@ -8,7 +8,7 @@ A minimal clock for the Windows desktop. It looks like a piece of glass lying on
 
 ![The clock on three wallpapers](Preview.png)
 
-[**⬇ Download ClockWidget.exe**](https://github.com/eldhosekroy/clock-widget/releases/latest/download/ClockWidget.exe) (376 KB, for 64-bit Windows 11, no installer)
+[**⬇ Download ClockWidget.exe**](https://github.com/eldhosekroy/clock-widget/releases/latest/download/ClockWidget.exe) (377 KB, for 64-bit Windows 11, no installer)
 
 ## Use it
 
@@ -29,7 +29,7 @@ Memory and processor use were measured with v0.1.0, over almost three minutes on
 |---|---|
 | Memory in Task Manager | about 0.3 MB (3.3 MB reserved; up to 11 MB for a moment while it reads a new wallpaper) |
 | Processor | about 0.03% of the PC |
-| File size | 376 KB, nothing to install |
+| File size | 377 KB, nothing to install |
 
 It sleeps between minutes. The glass is only worked out again when the wallpaper, the size or the position changes.
 

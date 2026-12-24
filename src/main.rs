@@ -9,7 +9,7 @@
 use clock_widget::clock::Face;
 use clock_widget::glass::{Glass, Layout, Lens, BLUR};
 use clock_widget::settings::{self, Settings};
-use clock_widget::wallpaper::{themes_folder, Area, Scene};
+use clock_widget::wallpaper::{themes_folder, Area, Loaded, Scene};
 use clock_widget::wide;
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
@@ -31,6 +31,13 @@ const TIMER_MINUTE: usize = 1;
 const TIMER_FADE: usize = 2;
 const TIMER_SETTLE: usize = 3;
 const TIMER_TRIM: usize = 4;
+const TIMER_WALLPAPER: usize = 5;
+
+/// Windows writes a new wallpaper in small steps. This long without another
+/// step, it is worth a look; if it was too early, the next step starts it again.
+const WALLPAPER_PAUSE: u32 = 40;
+/// How often to look again while Windows is still writing the picture.
+const WALLPAPER_TRIES: u32 = 18;
 
 const FADE_SECONDS: f32 = 0.45;
 const SIZES: [f32; 3] = [0.78, 1.0, 1.3];
@@ -60,6 +67,14 @@ struct App {
     /// The wallpaper the glass was drawn from.
     signature: u64,
     request: usize,
+    /// Looks in a row that found the new wallpaper unfinished.
+    tries: u32,
+}
+
+/// What the wallpaper thread sends back.
+struct Delivery {
+    loaded: Loaded,
+    lens: Option<Lens>,
 }
 
 struct Drag {
@@ -118,7 +133,12 @@ impl App {
         self.request += 1;
         let (id, hub, monitor) = (self.request, self.hub as isize, self.monitor);
         let known = if only_if_new && self.glass.is_some() { self.signature } else { 0 };
-        let blur = BLUR * self.layout.scale;
+        let wait = known != 0 && self.tries < WALLPAPER_TRIES;
+        let layout = self.layout;
+        let blur = BLUR * layout.scale;
+        // While dragging, the glass can end up anywhere on the screen.
+        let window = Area { x: self.at.0, y: self.at.1, w: layout.w as i32, h: layout.h as i32 };
+        let focus = self.drag.is_none().then_some(window);
         let desktop = Area {
             x: GetSystemMetrics(SM_XVIRTUALSCREEN),
             y: GetSystemMetrics(SM_YVIRTUALSCREEN),
@@ -126,17 +146,30 @@ impl App {
             h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         };
         std::thread::spawn(move || {
-            let scene = Box::into_raw(Box::new(Scene::load(monitor, desktop, blur, known)));
-            if PostMessageW(hub as HWND, WM_SCENE, id, scene as LPARAM) == 0 {
-                drop(Box::from_raw(scene));
+            let loaded = Scene::load(monitor, desktop, blur, focus, known, wait);
+            let lens = matches!(loaded, Loaded::New(_)).then(|| Lens::new(layout));
+            let delivery = Box::into_raw(Box::new(Delivery { loaded, lens }));
+            if PostMessageW(hub as HWND, WM_SCENE, id, delivery as LPARAM) == 0 {
+                drop(Box::from_raw(delivery));
             }
         });
     }
 
-    unsafe fn scene_ready(&mut self, id: usize, scene: Option<Scene>) {
+    unsafe fn scene_ready(&mut self, id: usize, delivery: Delivery) {
         SetTimer(self.hub, TIMER_TRIM, 3000, None);
-        let Some(scene) = scene.filter(|s| id == self.request && s.area == self.monitor) else { return };
-        let lens = Lens::new(self.layout);
+        if id != self.request {
+            return; // a newer look is on its way
+        }
+        if matches!(delivery.loaded, Loaded::NotReady) {
+            self.tries += 1;
+            SetTimer(self.hub, TIMER_WALLPAPER, WALLPAPER_PAUSE, None);
+            return;
+        }
+        self.tries = 0;
+        let (Loaded::New(scene), Some(lens)) = (delivery.loaded, delivery.lens) else { return };
+        if scene.area != self.monitor || *lens.layout() != self.layout {
+            return;
+        }
         self.signature = scene.signature;
         self.glass = Some(Glass::new(&lens, &scene, self.at));
         if let Some(drag) = &mut self.drag {
@@ -380,8 +413,8 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     };
     match msg {
         WM_SCENE => {
-            let scene = *Box::from_raw(l as *mut Option<Scene>);
-            with_app(|app| app.scene_ready(w, scene));
+            let delivery = *Box::from_raw(l as *mut Delivery);
+            with_app(|app| app.scene_ready(w, delivery));
         }
         WM_TIMER => match w {
             TIMER_MINUTE => {
@@ -389,6 +422,10 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
             TIMER_FADE => {
                 with_app(|app| app.present());
+            }
+            TIMER_WALLPAPER => {
+                KillTimer(hwnd, w);
+                with_app(|app| app.request_scene(true));
             }
             TIMER_SETTLE => {
                 KillTimer(hwnd, w);
@@ -417,7 +454,10 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             let text = l as *const u16;
             let region = !text.is_null()
                 && wide("intl").iter().enumerate().all(|(i, c)| *text.add(i) == *c);
-            if w as u32 == SPI_SETDESKWALLPAPER || w as u32 == SPI_SETWORKAREA || region {
+            if w as u32 == SPI_SETDESKWALLPAPER {
+                SetTimer(hwnd, TIMER_WALLPAPER, WALLPAPER_PAUSE, None);
+            }
+            if w as u32 == SPI_SETWORKAREA || region {
                 settle();
             }
         }
@@ -488,6 +528,7 @@ fn main() {
             drag: None,
             signature: 0,
             request: 0,
+            tries: 0,
         };
         app.arrange();
         app.tick();
@@ -506,7 +547,7 @@ fn main() {
             let woke = MsgWaitForMultipleObjectsEx(watches, &watch, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if watches == 1 && woke == WAIT_OBJECT_0 {
                 FindNextChangeNotification(watch);
-                SetTimer(hub, TIMER_SETTLE, 700, None);
+                SetTimer(hub, TIMER_WALLPAPER, WALLPAPER_PAUSE, None);
             }
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {

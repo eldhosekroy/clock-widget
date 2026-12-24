@@ -71,6 +71,15 @@ pub fn place(fit: Fit, img: (i32, i32), monitor: Area, desktop: Area) -> Area {
     Area { x: on.x + (on.w - w) / 2, y: on.y + (on.h - h) / 2, w, h }
 }
 
+/// What reading the wallpaper led to.
+pub enum Loaded {
+    New(Scene),
+    /// Still the wallpaper that is already drawn.
+    Same,
+    /// Windows is still writing the new picture; try again shortly.
+    NotReady,
+}
+
 struct Picture {
     w: i32,
     h: i32,
@@ -78,9 +87,10 @@ struct Picture {
 }
 
 impl Scene {
-    /// Reads the wallpaper shown on `monitor`. Returns `None` when nothing has
-    /// changed since the scene with signature `known`.
-    pub fn load(monitor: Area, desktop: Area, blur: f32, known: u64) -> Option<Scene> {
+    /// Reads the wallpaper shown on `monitor`, unless its signature is `known`.
+    /// Only `focus` is blurred, or everything if it is `None`. With `wait`, a
+    /// picture that Windows has not finished is reported instead of guessed.
+    pub fn load(monitor: Area, desktop: Area, blur: f32, focus: Option<Area>, known: u64, wait: bool) -> Loaded {
         unsafe {
             let com = CoInitializeEx(null(), COINIT_MULTITHREADED as u32);
             let current = Current::read(monitor);
@@ -95,19 +105,26 @@ impl Scene {
                 (meta.len(), meta.modified().ok()).hash(&mut hash);
             }
             let signature = hash.finish();
-            let scene = (signature != known).then(|| {
+            let unfinished = wait && current.copy_missing;
+            let loaded = if unfinished {
+                Loaded::NotReady
+            } else if signature == known {
+                Loaded::Same
+            } else {
                 let mut scene = Scene::solid(monitor, current.color);
-                if !current.path.is_empty() {
-                    scene.draw_picture(&current.path, current.fit, desktop);
+                let drawn = current.path.is_empty() || scene.draw_picture(&current.path, current.fit, desktop);
+                if wait && !drawn {
+                    Loaded::NotReady
+                } else {
+                    scene.finish(blur, focus);
+                    scene.signature = signature;
+                    Loaded::New(scene)
                 }
-                scene.finish(blur);
-                scene.signature = signature;
-                scene
-            });
+            };
             if com >= 0 {
                 CoUninitialize();
             }
-            scene
+            loaded
         }
     }
 
@@ -120,7 +137,7 @@ impl Scene {
             if com >= 0 {
                 CoUninitialize();
             }
-            scene.finish(blur);
+            scene.finish(blur, None);
             ok.then_some(scene)
         }
     }
@@ -132,7 +149,7 @@ impl Scene {
         for (i, p) in scene.px.iter_mut().enumerate() {
             *p = f((i % w) as f32 / w as f32, (i / w) as f32 / h as f32).map(to_fixed);
         }
-        scene.finish(blur);
+        scene.finish(blur, None);
         scene
     }
 
@@ -179,7 +196,7 @@ impl Scene {
         true
     }
 
-    fn finish(&mut self, blur: f32) {
+    fn finish(&mut self, blur: f32, focus: Option<Area>) {
         // About ten thousand evenly spread pixels are plenty to find the hue.
         let step = (self.px.len() / 10_000).max(1) | 1;
         self.accent = Accent::from_pixels(self.px.iter().step_by(step).map(|p| to_rgb(*p)));
@@ -189,13 +206,23 @@ impl Scene {
         if radius == 0 {
             return;
         }
+        // Each pass reaches `radius` further, so this much around the focus is
+        // needed for it to come out the same as blurring everything.
+        let reach = 3 * radius as i32 + 2;
+        let range = |from: i32, length: i32, n: usize| {
+            let end = ((from + length) / SHRINK + reach).clamp(1, n as i32) as usize;
+            (((from / SHRINK - reach).max(0) as usize).min(end - 1), end)
+        };
+        let on = focus.unwrap_or(self.area);
+        let (x0, x1) = range(on.x - self.area.x, on.w, self.w);
+        let (y0, y1) = range(on.y - self.area.y, on.h, self.h);
         let mut line = vec![[0u16; 3]; self.w.max(self.h)];
         for _ in 0..3 {
-            for y in 0..self.h {
-                box_blur(&mut self.px, y * self.w, 1, self.w, radius, &mut line);
+            for y in y0..y1 {
+                box_blur(&mut self.px, y * self.w + x0, 1, x1 - x0, radius, &mut line);
             }
-            for x in 0..self.w {
-                box_blur(&mut self.px, x, self.w, self.h, radius, &mut line);
+            for x in x0..x1 {
+                box_blur(&mut self.px, y0 * self.w + x, self.w, y1 - y0, radius, &mut line);
             }
         }
     }
@@ -291,13 +318,15 @@ const FORMAT_32BPP_BGR: GUID = GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768
 struct Current {
     path: String,
     is_copy: bool,
+    /// Windows makes a copy of this kind of wallpaper, but it isn't there (yet).
+    copy_missing: bool,
     fit: Fit,
     color: Rgb,
 }
 
 impl Current {
     unsafe fn read(monitor: Area) -> Current {
-        let mut now = Current { path: String::new(), is_copy: false, fit: Fit::Fill, color: [0.0; 3] };
+        let mut now = Current { path: String::new(), is_copy: false, copy_missing: false, fit: Fit::Fill, color: [0.0; 3] };
         let Some(desktop) = Com::create(&DESKTOP_WALLPAPER, &IDESKTOP_WALLPAPER) else {
             now.path = transcoded();
             return now;
@@ -345,6 +374,8 @@ impl Current {
         if !matches!(now.fit, Fit::Center | Fit::Tile) {
             if let Some(copy) = windows_copy(&now.path) {
                 (now.path, now.is_copy) = (copy, true);
+            } else {
+                now.copy_missing = !now.path.is_empty();
             }
         }
         // The original may be gone (deleted, unplugged).
@@ -503,6 +534,23 @@ mod tests {
         let edge = Scene::from_fn(MON, 12.0, |x, _| [if x < 0.5 { 0.0 } else { 1.0 }; 3]);
         assert!((edge.sample(960.0, 600.0, 0) - 0.5).abs() < 0.06);
         assert!(edge.sample(800.0, 600.0, 0) < 0.01);
+    }
+
+    #[test]
+    fn blurring_only_the_focus_gives_the_same_result() {
+        let paint = |x: f32, y: f32| [(x * 90.0).sin().abs(), (y * 70.0).cos().abs(), x * y];
+        let whole = Scene::from_fn(MON, 12.0, paint);
+        for (x, y) in [(764, -19), (0, 0), (1700, 1100)] {
+            let focus = Area { x, y, w: 407, h: 229 };
+            let mut part = Scene::from_fn(MON, 0.0, paint);
+            part.finish(12.0, Some(focus));
+            for i in 0..200 {
+                let at = (x as f32 + (i * 37 % 407) as f32, y as f32 + (i * 53 % 229) as f32);
+                for c in 0..3 {
+                    assert_eq!(part.sample(at.0, at.1, c), whole.sample(at.0, at.1, c), "{at:?}");
+                }
+            }
+        }
     }
 
     #[test]

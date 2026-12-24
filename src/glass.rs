@@ -80,6 +80,10 @@ struct LensPixel {
 }
 
 impl Lens {
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
     pub fn new(layout: Layout) -> Lens {
         let s = layout.scale;
         let mut px = Vec::with_capacity(layout.w * layout.h);
