@@ -1,17 +1,23 @@
 # Clock Widget
 
+[![Total downloads](https://img.shields.io/github/downloads/eldhosekroy/clock-widget/total?label=downloads&color=FF5A36)](https://github.com/eldhosekroy/clock-widget/releases/latest)
+
 A minimal clock for the Windows desktop. It looks like a piece of glass lying on your wallpaper, and takes its colours from it. When the wallpaper changes, so does the clock. The date sits above large, bold digits, like the lock screen of a Mac.
 
 ![The clock on three wallpapers](Preview.png)
 
+[**⬇ Download ClockWidget.exe**](https://github.com/eldhosekroy/clock-widget/releases/latest/download/ClockWidget.exe) (390 KB, for 64-bit Windows 11, no installer)
+
 ## Use it
 
-Double-click `ClockWidget.exe`. The clock appears at the top right of the desktop, behind your apps. Press **Windows + D** to see it.
+Move `ClockWidget.exe` to a folder where you will keep it, then double-click it. The clock appears at the top right of the desktop, behind your apps. Press **Windows + D** to see it.
 
 - **Move it:** drag it anywhere.
 - **Options:** right-click it for size, 24-hour time, date, lock position, start with Windows, and exit.
 
 If you turn on **Start with Windows**, keep the `.exe` where it is. After moving it, turn the option off and on again.
+
+Windows may warn that the app is from an unknown publisher, because it isn't signed. All the code is here, and you can [build it yourself](#build-it).
 
 ## What it uses
 
