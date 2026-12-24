@@ -1,3 +1,5 @@
+<img src="logo/Logo.png" width="112" alt="Clock Widget logo">
+
 # Clock Widget
 
 [![Total downloads](https://img.shields.io/github/downloads/eldhosekroy/clock-widget/total?label=downloads&color=FF5A36)](https://github.com/eldhosekroy/clock-widget/releases/latest)
@@ -65,6 +67,7 @@ cargo run --release --example preview -- C:\path\to\picture.jpg out.png
 | `src/text.rs` | The font, and drawing its letters |
 | `src/wallpaper.rs` | Finding and reading the wallpaper |
 | `src/main.rs` | The window, dragging and the menu |
+| `logo/` | The logo. `ClockWidget.ico` is the app icon, which `build.rs` puts into the app. |
 
 ## Font
 
