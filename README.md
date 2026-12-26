@@ -10,6 +10,12 @@ A minimal clock for the Windows desktop. It looks like a piece of glass lying on
 
 [**⬇ Download ClockWidget.exe**](https://github.com/eldhosekroy/clock-widget/releases/latest/download/ClockWidget.exe) (377 KB, for 64-bit Windows 11, no installer)
 
+## Watch the video
+
+https://github.com/user-attachments/assets/2fc1ba61-77a2-4e48-9096-bbc858d0c369
+
+Turn the sound on. The [full-quality video](https://github.com/eldhosekroy/clock-widget/raw/main/Promo_Video/Clock_Widget_Instagram_Reel.mp4) (39 MB download) is in `Promo_Video/`.
+
 ## Use it
 
 Move `ClockWidget.exe` to a folder where you will keep it, then double-click it. The clock appears at the top right of the desktop, behind your apps. Press **Windows + D** to see it.
